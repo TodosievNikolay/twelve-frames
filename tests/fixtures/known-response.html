@@ -1,0 +1,53 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>A game with a reaction we know exactly</title>
+<style>
+  body { margin: 0; overflow: hidden; background: #202020; }
+  canvas { display: block; }
+  /* Ambient CSS animation: must not count as a reaction. */
+  #idle { position: absolute; left: 0; bottom: 0; width: 200px; height: 40px; background: #0a0; animation: slide 1s linear infinite alternate; }
+  @keyframes slide { to { transform: translateX(600px); } }
+</style>
+<canvas id="c" width="1280" height="720"></canvas>
+<div id="idle"></div>
+<script>
+  // On click or Space, a 128x72 white box (exactly 1% of the screen) is on screen for
+  // frames 3 to 8 after the input, then disappears. One sound starts with it.
+  const g = document.getElementById('c').getContext('2d');
+  const audio = new AudioContext();
+  let inputFrame = -1;
+  let frame = 0;
+  const react = () => {
+    inputFrame = frame;
+    const o = audio.createOscillator();
+    o.frequency.value = 440;
+    o.connect(audio.destination);
+    o.start();
+  };
+  addEventListener('pointerdown', react);
+  addEventListener('keydown', (e) => e.code === 'Space' && react());
+  // Ambient timer sound: must not count either.
+  setInterval(() => {
+    const o = audio.createOscillator();
+    o.frequency.value = 100;
+    o.connect(audio.destination);
+    o.start();
+  }, 100);
+  const tick = () => {
+    frame++;
+    g.fillStyle = '#303030';
+    g.fillRect(0, 0, 1280, 720);
+    // Ambient noise from Math.random and Date.
+    g.fillStyle = '#c33';
+    for (let i = 0; i < 40; i++) g.fillRect(Math.random() * 1280, Math.random() * 200, 20, 20);
+    g.fillStyle = '#33c';
+    g.fillRect((Date.now() / 5) % 1280, 250, 60, 60);
+    const age = frame - inputFrame;
+    if (inputFrame >= 0 && age >= 3 && age <= 8) {
+      g.fillStyle = '#fff';
+      g.fillRect(576, 400, 128, 72);
+    }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+</script>
