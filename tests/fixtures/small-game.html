@@ -1,0 +1,70 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>A game with loading, a title screen, music and a small reaction</title>
+<style>
+  body { margin: 0; overflow: hidden; background: #202020; }
+  canvas { display: block; }
+</style>
+<canvas id="c" width="1280" height="720"></canvas>
+<script>
+  // The first key closes the title. After that Space shows a 32x18 box (0.0625% of the screen) at
+  // 184,411 for frames 2 to 6 after the press, with one 440 Hz sound. A box that fills a quarter of the
+  // screen follows on frame 40 and stays. D moves the player right for as long as it is held.
+  const g = document.getElementById('c').getContext('2d');
+  const audio = new AudioContext();
+  const game = (window.game = { phase: 'loading', x: 100, frame: 0, clicked: null });
+  const beep = (freq, at) => {
+    const o = audio.createOscillator();
+    o.frequency.value = freq;
+    o.connect(audio.destination);
+    o.start(at);
+  };
+
+  // Loading starts late, once the game loop is running, and works as in Phaser 2: one request object
+  // used again for the next file. The server answers after a different delay every time, and one file
+  // is missing.
+  const files = ['one.txt', 'missing.txt', 'two.txt'];
+  const xhr = new XMLHttpRequest();
+  xhr.onload = () => {
+    if (files.length) next();
+    else fetch('three.json').then((r) => r.json()).then(() => (game.phase = 'title'));
+  };
+  const next = () => {
+    xhr.open('GET', files.shift());
+    xhr.send();
+  };
+
+  // Music from a look-ahead scheduler, the usual way: notes are booked ahead on the audio clock.
+  let note = 0;
+  setInterval(() => {
+    while (note < audio.currentTime + 0.1) beep(100, (note += 0.12));
+  }, 25);
+
+  const held = new Set();
+  let shot = -1;
+  addEventListener('pointerdown', (e) => (game.clicked = { x: e.clientX, y: e.clientY }));
+  addEventListener('keyup', (e) => held.delete(e.code));
+  addEventListener('keydown', (e) => {
+    held.add(e.code);
+    if (game.phase === 'title') game.phase = 'playing';
+    else if (e.code === 'Space') {
+      shot = game.frame;
+      beep(440, 0);
+    }
+  });
+
+  const tick = () => {
+    if (++game.frame === 100) next();
+    if (held.has('KeyD')) game.x += 2;
+    g.fillStyle = '#303030';
+    g.fillRect(0, 0, 1280, 720);
+    g.fillStyle = '#3c3';
+    g.fillRect(game.x, 100, 30, 30);
+    const age = shot < 0 ? -1 : game.frame - shot;
+    g.fillStyle = '#fff';
+    if (age >= 2 && age <= 6) g.fillRect(184, 411, 32, 18);
+    if (age >= 40) g.fillRect(640, 0, 640, 360);
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+</script>

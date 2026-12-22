@@ -91,6 +91,9 @@ recording, extract its frames with `ffmpeg -i clip.mp4 -vf fps=60 rec/action/f%0
 
 ## What strip.mjs can't hold still in a browser
 
-Physics or game logic in a Web Worker, `<video>`, live network data and audio-clock scheduling keep
-running in real time. It warns when the two runs differ before the input. Use a dev flag that turns the
-moving part off while filming.
+Physics or game logic in a Web Worker, `<video>` and live network data keep running in real time. It
+warns when the two runs differ before the input. Use a dev flag that turns the moving part off while
+filming.
+
+Files are fine: the clock stops while they load, so a loading screen takes the same number of frames
+every time. Music is fine too, because the audio clock follows the same virtual time.

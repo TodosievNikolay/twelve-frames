@@ -15,8 +15,8 @@ burst for everything, white boxes under white light, glass HUD panels.
 
 ![A headshot, two frames after the click. Left: white boxes, blue sky, glass panels. Right: a rooftop range at sunrise, with a pistol, a tracer and a flash at the point of impact.](assets/look.jpg)
 
-Same game, same rules, both two frames after the click. A bot played ten rounds of each version, and its score, the number of
-enemies and its hits differ by less than they do from round to round.
+Same game, same rules, both two frames after the click. A bot played ten rounds of each version, and its
+score, the number of enemies and its hits differ by less than they do from round to round.
 
 | Outcome | Before | After |
 | --- | --- | --- |
@@ -79,7 +79,9 @@ when. Run it without arguments for all options.
 
 ## What it can't do yet
 
-- It has been tried on one full game so far, in three.js. If yours breaks it, please open an issue.
+- One game has been through all six steps, a three.js shooter. A Phaser 3 RPG by another author has been
+  through everything but its menus and sound. The tool has also filmed other people's games in Phaser 2,
+  plain canvas and three.js. If yours breaks it, please open an issue.
 - The Godot and Unity recipes in [engines.md](skills/twelve-frames/references/engines.md) haven't been
   run on a real project yet.
 - It sees sounds start but can't hear them. Listen yourself.
@@ -91,6 +93,7 @@ when. Run it without arguments for all options.
 node --test tests/*.test.mjs
 ```
 
-They film a page whose reaction is known exactly and check that the tool measures that and nothing else.
+They film two pages whose reactions are known exactly and check that the tool measures those and nothing
+else.
 
 MIT license.

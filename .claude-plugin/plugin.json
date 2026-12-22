@@ -1,6 +1,6 @@
 {
   "name": "twelve-frames",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Films the 12 frames after the player's input, shows what it changed on screen, and fixes what makes a game look and feel AI-generated.",
   "author": { "name": "TodosievNikolay", "url": "https://github.com/TodosievNikolay" },
   "homepage": "https://github.com/TodosievNikolay/twelve-frames",

@@ -1,5 +1,6 @@
 {
   "name": "twelve-frames",
+  "description": "Twelve Frames: an agent skill that makes games stop looking and feeling AI-generated.",
   "owner": { "name": "TodosievNikolay" },
   "plugins": [
     {

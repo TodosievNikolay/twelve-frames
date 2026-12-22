@@ -15,6 +15,8 @@ fine. One tell means nothing; five in the same area mean that area ran on defaul
 | The camera shakes by random jitter, the same for everything | `(Math.random() - 0.5) * amount` | Continuous rumble such as an engine |
 | The player has no body: no weapon, hands, shadow or footprint | Nothing is attached to the camera or the player | Cursor-only games, though the cursor can react |
 | Hit flash in white on a pale scene, or red on a red enemy | `emissive`, `tint` or `modulate` set to white | The scene is dark |
+| A hit flash that runs and changes nothing | White as a multiplying tint: Phaser `setTint(0xffffff)`, Godot `modulate = Color.WHITE`. Phaser 3 has `setTintFill`, Godot needs a shader or values above 1 | Never |
+| An effect starts in the right place, then flies off across the screen | It's drawn at world coordinates on an object that sits at 0,0, then scaled or rotated. Move the object there and draw around its own origin | Never |
 | Cause and effect start together, with no path between them | Target reacts, no tracer, swing or trail | The hit is adjacent |
 
 ## Motion
@@ -50,6 +52,8 @@ fine. One tell means nothing; five in the same area mean that area ran on defaul
 | Even spacing, no clusters, nothing overlaps | Positions from a loop or a symmetric table | |
 | Nothing shows scale | No door, step, railing or person-sized object | |
 | Nothing says who built this or what for | Props picked by genre: crates, barrels, crystals | |
+| The player is a plain rectangle while a drawn sprite sits unused | Texture keys that are generated or loaded and never referenced | |
+| Night is a dark sheet over everything, HUD included | A full-screen rectangle whose alpha follows the time of day | |
 
 ## Sound
 
@@ -71,6 +75,8 @@ fine. One tell means nothing; five in the same area mean that area ran on defaul
 | Emoji for icons | Hearts, coins and skulls as text | |
 | A web font or system font with no link to the game | `system-ui`, Inter, Orbitron, Press Start 2P | |
 | Values jump with no reaction | `textContent = score` and nothing more | |
+| Health bars over enemies nobody has touched | Bars drawn from the first frame at full health | Health differs between enemies |
+| The key list stays on screen for the whole game | "WASD Move \| SPACE Attack" along the bottom edge | The first minute |
 
 ## Screens and words
 

@@ -23,7 +23,10 @@ capture
   --setup    JS file run in the page to reach the moment before the input. It gets "tf":
              await tf.step(n)            advance n frames
              await tf.until(fn, max)     advance until fn() is true, at most max frames
-             return { x, y }             where to click
+             await tf.press('Space', n)  press a key for n frames (default 4), as the player would
+             await tf.click(x, y, n)     the same with the mouse button
+             await tf.down('KeyW')       hold a key and keep it held while filming; tf.up() lets go
+             return { x, y }             where to click, and where --crop looks
   --warmup   frames to run after loading, before --setup       (default 90)
   --hold     frames the button or key stays down               (default 4)
   --size     viewport                                          (default 1280x720)
@@ -35,8 +38,9 @@ frames
 
 both
   --tail     how many frames to measure                        (default 60)
-  --crop     show only this much around the click, e.g. 480x270, when the action is small.
-             The numbers still cover the whole screen
+  --crop     show only this much of the screen, e.g. 480x270, when the action is small. It looks at
+             the click, else at the {x, y} from --setup, else at the middle of what changed;
+             480x270@200,420 picks the spot. The numbers still cover the whole screen
   --label    name shown on the strip                           (default "strip")
   --out      folder for strip.png, strip.json and the frames   (default .twelve-frames/<label>)
 `;
@@ -53,6 +57,8 @@ function installClock(seed) {
   const real = {
     raf: window.requestAnimationFrame.bind(window),
     channel: new MessageChannel(),
+    setTimeout: window.setTimeout.bind(window),
+    now: performance.now.bind(performance),
   };
   const epoch = 1.7e12;
   let now = 1000;
@@ -97,6 +103,21 @@ function installClock(seed) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 
+  // Music schedulers read the audio clock, so it has to follow ours or no two runs play the same notes.
+  const audioStart = new WeakMap();
+  const audioTime = window.BaseAudioContext && Object.getOwnPropertyDescriptor(BaseAudioContext.prototype, 'currentTime').get;
+  if (audioTime)
+    Object.defineProperty(BaseAudioContext.prototype, 'currentTime', {
+      configurable: true,
+      get() {
+        if (window.OfflineAudioContext && this instanceof OfflineAudioContext) return audioTime.call(this);
+        if (!audioStart.has(this)) audioStart.set(this, now);
+        return (now - audioStart.get(this)) / 1000;
+      },
+    });
+  /** The moment on the browser's own audio clock that a time on ours stands for. */
+  const realAudioTime = (context, when) => audioTime.call(context) + Math.max(0, when - context.currentTime);
+
   // Sounds can't be seen on a strip, so log every one the game starts.
   const sounds = [];
   const log = (kind, detail) => sounds.push({ frame, kind, ...detail });
@@ -116,7 +137,11 @@ function installClock(seed) {
     const start = Type.prototype.start;
     Type.prototype.start = function (when = 0, ...rest) {
       log(kind, { delay: round(Math.max(0, when - this.context.currentTime)), ...describe(this) });
-      return start.call(this, when, ...rest);
+      return start.call(this, realAudioTime(this.context, when), ...rest);
+    };
+    const stop = Type.prototype.stop;
+    Type.prototype.stop = function (when = 0) {
+      return stop.call(this, realAudioTime(this.context, when));
     };
   };
   wrapStart(window.OscillatorNode, 'oscillator', (n) => ({ type: n.type, freq: pitch(n.frequency) }));
@@ -129,6 +154,57 @@ function installClock(seed) {
   HTMLMediaElement.prototype.play = function () {
     log('media', { src: (this.currentSrc || this.src).split('/').pop(), rate: this.playbackRate });
     return play.call(this);
+  };
+
+  // Frames here go by much faster than files load. Hold the clock while something is loading, so a
+  // loading screen takes the same number of frames every time.
+  let loading = new Set();
+  const track = (promise) => {
+    const load = {};
+    loading.add(load);
+    const done = () => loading.delete(load);
+    promise.then(done, done);
+    return promise;
+  };
+  const trackCalls = (owner, ...names) => {
+    for (const name of names) {
+      const original = owner?.[name];
+      if (typeof original !== 'function') continue;
+      owner[name] = function (...args) {
+        const result = original.apply(this, args);
+        return result instanceof Promise ? track(result) : result;
+      };
+    }
+  };
+  trackCalls(window, 'fetch', 'createImageBitmap');
+  trackCalls(window.Response?.prototype, 'arrayBuffer', 'blob', 'json', 'text');
+  trackCalls(window.BaseAudioContext?.prototype, 'decodeAudioData');
+  trackCalls(window.FontFace?.prototype, 'load');
+  const settled = (target, ...events) => new Promise((resolve) => events.forEach((e) => target.addEventListener(e, resolve, { once: true })));
+  const xhrSend = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.send = function (...args) {
+    // Not loadend: a loader that reuses one request (Phaser 2) sends the next file before it fires.
+    track(settled(this, 'load', 'error', 'abort', 'timeout'));
+    return xhrSend.apply(this, args);
+  };
+  const src = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+  Object.defineProperty(HTMLImageElement.prototype, 'src', {
+    ...src,
+    set(url) {
+      if (url && this.loading !== 'lazy') track(settled(this, 'load', 'error'));
+      src.set.call(this, url);
+    },
+  });
+  /** Loads that take longer than this (a long poll, a stream) stop holding the clock. */
+  const PATIENCE = 4000;
+  const loaded = async () => {
+    const until = real.now() + PATIENCE;
+    // One finished file often starts the next, so look again after letting the game react.
+    while (loading.size && real.now() < until) {
+      await new Promise((resolve) => real.setTimeout(resolve, 1));
+      await breathe();
+    }
+    if (loading.size) loading = new Set();
   };
 
   const guard = (fn, ...args) => {
@@ -183,8 +259,35 @@ function installClock(seed) {
     syncAnimations();
   };
 
+  // Input asked for by a setup file is sent by the browser itself, so games can't tell it from a player's.
+  const sent = new Map();
+  const send = (what) =>
+    new Promise((resolve, reject) => {
+      sent.set(nextId, { resolve, reject });
+      window.__tfSend(JSON.stringify({ id: nextId++, ...what }));
+    });
+
   const tf = {
     sounds,
+    sent: (id) => (sent.get(id).resolve(), sent.delete(id)),
+    failed: (id, why) => (sent.get(id).reject(new Error(why)), sent.delete(id)),
+    down: (key) => send({ act: `key:${key}`, down: true }),
+    up: (key) => send({ act: `key:${key}`, down: false }),
+    async press(key, frames = 4) {
+      await tf.down(key);
+      await tf.step(frames);
+      await tf.up(key);
+      await tf.step(1);
+    },
+    async click(x, y, frames = 4) {
+      const act = `click:${x},${y}`;
+      await send({ act, move: true });
+      await tf.step(1);
+      await send({ act, down: true });
+      await tf.step(frames);
+      await send({ act, down: false });
+      await tf.step(1);
+    },
     get frame() {
       return frame;
     },
@@ -192,6 +295,7 @@ function installClock(seed) {
       for (let i = 0; i < n; i++) {
         advance(1000 / 60);
         await breathe();
+        if (loading.size) await loaded();
       }
     },
     async until(fn, max = 1200) {
@@ -350,10 +454,31 @@ async function openPage(cdp, { width, height }) {
     lastTraffic = Date.now();
   });
   await Promise.all([send('Page.enable'), send('Runtime.enable'), send('Network.enable')]);
+  const input = async (act, down) => {
+    if (act.kind === 'click')
+      await send('Input.dispatchMouseEvent', { type: down ? 'mousePressed' : 'mouseReleased', x: act.x, y: act.y, button: 'left', buttons: down ? 1 : 0, clickCount: 1 });
+    else
+      await send('Input.dispatchKeyEvent', { type: down ? 'keyDown' : 'keyUp', code: act.code, key: act.key, windowsVirtualKeyCode: act.keyCode, ...(down && act.key.length === 1 ? { text: act.key } : {}) });
+  };
+  const move = ({ x, y }) => send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+  await send('Runtime.addBinding', { name: '__tfSend' });
+  cdp.listeners.add(async (m) => {
+    if (m.sessionId !== sessionId || m.method !== 'Runtime.bindingCalled' || m.params.name !== '__tfSend') return;
+    const { id, act, down, move: moving } = JSON.parse(m.params.payload);
+    try {
+      const parsed = parseAct(act);
+      await (moving ? move(parsed) : input(parsed, down));
+      await send('Runtime.evaluate', { expression: `__tf.sent(${id})` });
+    } catch (e) {
+      await send('Runtime.evaluate', { expression: `__tf.failed(${id}, ${JSON.stringify(e.message)})` }).catch(() => {});
+    }
+  });
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
 
   return {
     send,
+    input,
+    move,
     errors,
     async run(expression) {
       const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true });
@@ -392,13 +517,26 @@ function parseAct(act) {
   throw new Error(`cannot read --act ${act}. Use click, click:x,y, key:<code> or js:<expression>.`);
 }
 
-/** The part of the screen to show, kept inside it, around the click or the centre. */
-function cropAround({ crop, width, height }, point) {
+function parseCrop(crop, { width, height }) {
   if (!crop) return null;
-  const [w, h] = crop.split('x').map(Number);
+  const [, w, h, x, y] = (crop.match(/^(\d+)x(\d+)(?:@(\d+),(\d+))?$/) ?? []).map(Number);
   if (!(w > 0 && h > 0 && w <= width && h <= height)) throw new Error(`cannot use --crop ${crop} on a ${width}x${height} screen`);
+  return { w, h, point: Number.isFinite(x) ? { x, y } : null };
+}
+
+/** The part of the screen to show, kept inside it. */
+function cropAround({ w, h }, point, { width, height }) {
   const clamp = (v, max) => Math.round(Math.min(max, Math.max(0, v)));
   return { x: clamp((point?.x ?? width / 2) - w / 2, width - w), y: clamp((point?.y ?? height / 2) - h / 2, height - h), w, h };
+}
+
+/** The middle of what the input changed, in screen pixels, over the frames on the sheet. */
+function middleOfChange(frames) {
+  const seen = frames.filter((f) => f.frame > 0 && f.frame <= SHEET_FRAMES && f.at);
+  const total = seen.reduce((n, f) => n + f.changed, 0);
+  if (!total) return null;
+  const mean = (k) => Math.round(seen.reduce((n, f) => n + f.at[k] * f.changed, 0) / total);
+  return { x: mean('x'), y: mean('y') };
 }
 
 /** Which frames to photograph: every one on the sheet, then a sparser tail. */
@@ -421,7 +559,7 @@ async function film(cdp, opts, act, withInput) {
   const x = act.x ?? spot?.x ?? opts.width / 2;
   const y = act.y ?? spot?.y ?? opts.height / 2;
   // Both runs move the pointer, so hover states and crosshairs don't count as a reaction.
-  if (act.kind === 'click') await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+  if (act.kind === 'click') await page.move({ x, y });
   await page.run('__tf.step(1).then(() => __tf.painted())');
   const shots = new Map([[0, await page.shot()]]);
   const soundsBefore = await page.run('__tf.sounds.length');
@@ -429,11 +567,8 @@ async function film(cdp, opts, act, withInput) {
 
   const press = (down) => {
     if (!withInput) return null;
-    if (act.kind === 'click')
-      return page.send('Input.dispatchMouseEvent', { type: down ? 'mousePressed' : 'mouseReleased', x, y, button: 'left', buttons: down ? 1 : 0, clickCount: 1 });
-    if (act.kind === 'key')
-      return page.send('Input.dispatchKeyEvent', { type: down ? 'keyDown' : 'keyUp', code: act.code, key: act.key, windowsVirtualKeyCode: act.keyCode, ...(down && act.key.length === 1 ? { text: act.key } : {}) });
-    return down ? page.run(`void (${act.code})`) : null;
+    if (act.kind === 'js') return down ? page.run(`void (${act.code})`) : null;
+    return page.input({ ...act, x, y }, down);
   };
 
   await press(true);
@@ -448,7 +583,8 @@ async function film(cdp, opts, act, withInput) {
     shots.set(f, await page.shot());
   }
   const sounds = (await page.run('__tf.sounds')).slice(soundsBefore).map((s) => ({ ...s, frame: s.frame - startFrame + 1 }));
-  return { shots, sounds, errors: page.errors, point: act.kind === 'click' ? { x: Math.round(x), y: Math.round(y) } : null };
+  const known = act.kind === 'click' || (Number.isFinite(spot?.x) && Number.isFinite(spot?.y));
+  return { shots, sounds, startFrame, errors: page.errors, point: known ? { x: Math.round(x), y: Math.round(y) } : null };
 }
 
 // ------------------------------------------------------------------ measuring and drawing (in a blank page)
@@ -491,6 +627,8 @@ function installDarkroom() {
       const prev = strip.lastCaused;
       let changed = 0;
       let moving = 0;
+      let sumX = 0;
+      let sumY = 0;
       for (let i = 0; i < n; i++) {
         let delta = 0;
         let motion = 0;
@@ -502,6 +640,8 @@ function installDarkroom() {
         }
         if (delta > THRESHOLD) {
           changed++;
+          sumX += i % a.width;
+          sumY += Math.floor(i / a.width);
           for (let k = 0; k < 3; k++) out.data[i * 4 + k] = a.data[i * 4 + k];
           out.data[i * 4 + 3] = 255;
         }
@@ -510,7 +650,9 @@ function installDarkroom() {
       strip.lastCaused = caused;
       mg.putImageData(out, 0, 0);
       const pct = (v) => Math.round((v / n) * 10000) / 100;
-      const entry = { frame, changed: pct(changed), moving: pct(moving) };
+      const scale = img.width / a.width;
+      const at = changed ? { x: Math.round((sumX / changed) * scale), y: Math.round((sumY / changed) * scale) } : null;
+      const entry = { frame, changed: pct(changed), moving: pct(moving), at };
       strip.frames.push({ ...entry, img, mask });
       return entry;
     },
@@ -650,13 +792,21 @@ function installDarkroom() {
 function measure(frames, sounds) {
   const after = frames.filter((f) => f.frame > 0);
   const first = after.find((f) => f.changed >= 0.02);
-  const peak = after.reduce((a, b) => (b.changed > a.changed ? b : a));
+  const biggest = (list) => list.reduce((a, b) => (b.changed > a.changed ? b : a));
+  // The answer to an input comes within a sheet of its first frame. Far bigger changes after that are
+  // consequences: the shell lands, an enemy that survived gets to the player.
+  const answered = Math.max(SHEET_FRAMES, (first?.frame ?? 0) + SHEET_FRAMES);
+  const peak = biggest(after.filter((f) => f.frame <= answered));
+  const later = biggest(after);
+  const grows = later.frame > answered && later.changed >= 0.5 && later.changed > peak.changed * 2;
   // The reaction is over when the pixels it caused stop moving, even if a kill or score stays.
-  const last = after.findLast((f) => f.moving >= 0.05);
+  // A small sprite moves few pixels, so the bar for "still moving" drops with the size of the reaction.
+  const last = after.findLast((f) => f.moving >= Math.max(0.01, Math.min(0.05, peak.changed / 5)));
   return {
     firstFrame: first?.frame ?? null,
     peakFrame: first ? peak.frame : null,
     peakChanged: peak.changed,
+    later: grows ? { frame: later.frame, changed: later.changed } : null,
     lastMovingFrame: last?.frame ?? null,
     stillMovingAtEnd: last === after.at(-1),
     soundsStarted: sounds ? sounds.length : null,
@@ -668,7 +818,11 @@ function describe(m) {
   return [
     `starts on frame ${m.firstFrame}`,
     `peaks at ${m.peakChanged}% of the screen on frame ${m.peakFrame}`,
-    m.stillMovingAtEnd ? `still moving at frame ${m.lastMovingFrame}` : `over by frame ${m.lastMovingFrame ?? m.peakFrame}`,
+    m.later
+      ? `what follows reaches ${m.later.changed}% on frame ${m.later.frame}`
+      : m.stillMovingAtEnd
+        ? `still moving at frame ${m.lastMovingFrame}`
+        : `over by frame ${m.lastMovingFrame ?? m.peakFrame}`,
     ...(m.soundsStarted === null ? [] : [plural(m.soundsStarted, 'sound')]),
   ].join(', ');
 }
@@ -690,7 +844,9 @@ async function develop(room, name, action, control) {
 async function writeStrip(room, opts, action, control, info) {
   const frames = await develop(room, 'strip', action, control);
   const metrics = measure(frames, info.sounds);
-  const png = await room.run(`darkroom.sheet('strip', ${JSON.stringify({ label: opts.label, line: describe(metrics), peakFrame: metrics.peakFrame, crop: info.crop })})`);
+  const middle = middleOfChange(frames);
+  const crop = info.crop && cropAround(info.crop, info.crop.point ?? info.source.point ?? middle, opts);
+  const png = await room.run(`darkroom.sheet('strip', ${JSON.stringify({ label: opts.label, line: describe(metrics), peakFrame: metrics.peakFrame, crop })})`);
   const dir = path.join(opts.out, 'frames');
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
@@ -700,10 +856,14 @@ async function writeStrip(room, opts, action, control, info) {
     fs.writeFileSync(path.join(dir, `control-${n}.png`), control(frame), 'base64');
   }
   fs.writeFileSync(path.join(opts.out, 'strip.png'), png, 'base64');
-  fs.writeFileSync(path.join(opts.out, 'strip.json'), JSON.stringify({ label: opts.label, ...info.source, crop: info.crop, metrics, sounds: info.sounds, warnings: info.warnings, frames }, null, 2));
+  fs.writeFileSync(path.join(opts.out, 'strip.json'), JSON.stringify({ label: opts.label, ...info.source, crop, metrics, sounds: info.sounds, warnings: info.warnings, frames }, null, 2));
   console.log(`${opts.label}: ${describe(metrics)}`);
-  if (info.sounds?.length) console.log(`sounds: ${info.sounds.map(({ frame, ...s }) => `[frame ${frame}] ${Object.values(s).join(' ')}`).join('; ')}`);
+  if (info.sounds?.length) {
+    const lines = info.sounds.slice(0, 12).map(({ frame, ...s }) => `[frame ${frame}] ${Object.values(s).join(' ')}`);
+    console.log(`sounds: ${lines.join('; ')}${info.sounds.length > 12 ? `; and ${info.sounds.length - 12} more in strip.json` : ''}`);
+  }
   for (const w of info.warnings) console.log(`warning: ${w}`);
+  if (middle && !crop && metrics.peakChanged < 0.5) console.log(`tip: the change is small. To see it up close, add --crop 480x270@${middle.x},${middle.y}`);
   console.log(`strip: ${path.join(opts.out, 'strip.png')}`);
 }
 
@@ -715,12 +875,18 @@ async function capture(opts) {
   const [width, height] = (opts.size ?? '1280x720').split('x').map(Number);
   Object.assign(opts, { width, height, seed: Number(opts.seed ?? 1), warmup: Number(opts.warmup ?? 90), hold: Number(opts.hold ?? 4) });
   if (opts.setup) opts.setup = fs.readFileSync(opts.setup, 'utf8');
+  const crop = parseCrop(opts.crop, opts);
   await withBrowser(opts, async (cdp) => {
     const [action, control, room] = await Promise.all([film(cdp, opts, act, true), film(cdp, opts, act, false), openDarkroom(cdp)]);
     const warnings = [];
     const before = await room.run(`darkroom.add('check', 0, "${action.shots.get(0)}", "${control.shots.get(0)}")`);
-    if (before.changed > 0.05)
-      warnings.push(`the two runs already differ by ${before.changed}% before the input, so the numbers include noise. Something in the game runs on its own clock (a worker, a video, a network call).`);
+    if (before.changed > 0.05 || action.startFrame !== control.startFrame) {
+      const why =
+        action.startFrame === control.startFrame
+          ? 'Something in the game runs on its own clock (a worker, a video, a network call).'
+          : `They needed ${action.startFrame} and ${control.startFrame} frames to get there, so something loads while the clock is running. A longer --warmup may help.`;
+      warnings.push(`the two runs already differ by ${before.changed}% before the input, so the numbers include noise. ${why}`);
+    }
     for (const e of new Set(action.errors)) warnings.push(`page error: ${e}`);
     const quietSounds = control.sounds.map((s) => JSON.stringify({ ...s, delay: 0 }));
     // Keep only the sounds the input caused, the same way the picture does.
@@ -729,7 +895,7 @@ async function capture(opts) {
       if (i >= 0) quietSounds.splice(i, 1);
       return i < 0;
     });
-    await writeStrip(room, opts, action.shots, (f) => control.shots.get(f), { sounds, warnings, crop: cropAround(opts, action.point), source: { url: opts.url, act: opts.act, point: action.point, seed: opts.seed } });
+    await writeStrip(room, opts, action.shots, (f) => control.shots.get(f), { sounds, warnings, crop, source: { url: opts.url, act: opts.act, point: action.point, seed: opts.seed } });
   });
 }
 
@@ -747,13 +913,16 @@ async function fromFrames(opts) {
   if (start < 1) throw new Error('--start must be at least 1: the strip needs one frame from before the input');
   const available = Math.min(action.length, control?.length ?? Infinity) - start;
   if (available < SHEET_FRAMES) throw new Error(`need ${SHEET_FRAMES} frames after the input, found ${Math.max(0, available)}`);
+  const png = fs.readFileSync(action[0]);
+  Object.assign(opts, { width: png.readUInt32BE(16), height: png.readUInt32BE(20) });
+  const crop = parseCrop(opts.crop, opts);
   const read = (file) => fs.readFileSync(file).toString('base64');
   const shots = new Map([0, ...sampleFrames(Math.min(opts.tail, available))].map((f) => [f, read(action[start + f - 1])]));
   const still = read(action[start - 1]);
   const warnings = control ? [] : ['no --control run, so every frame is compared with the one before the input. Ambient motion counts as reaction.'];
   await withBrowser(opts, async (cdp) => {
     const room = await openDarkroom(cdp);
-    await writeStrip(room, opts, shots, (f) => (control ? read(control[start + f - 1]) : still), { sounds: null, warnings, crop: null, source: { action: opts.action, control: opts.control ?? null } });
+    await writeStrip(room, opts, shots, (f) => (control ? read(control[start + f - 1]) : still), { sounds: null, warnings, crop, source: { action: opts.action, control: opts.control ?? null } });
   });
 }
 

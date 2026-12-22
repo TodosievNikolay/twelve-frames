@@ -33,18 +33,24 @@ node <skill>/scripts/strip.mjs capture --url http://localhost:5173 \
 ```
 
 The setup file gets the game to the instant before the input. It runs in the page, so use whatever
-handle the game exposes, or add a dev-only one:
+handle the game exposes, or add a dev-only one (`window.__game = game`):
 
 ```js
+await tf.click(640, 384); // the Play button. tf.press('Space') and tf.down('KeyW') send keys
 await tf.until(() => window.__game?.phase === 'playing');
+await tf.press('Space'); // the first press of a session is special: it starts music, closes a hint
+await tf.step(60);
 await tf.until(() => __game.enemies.some((e) => e.visible));
-return __game.toScreen(__game.enemies.find((e) => e.visible)); // { x, y } to click
+return __game.toScreen(__game.enemies.find((e) => e.visible)); // { x, y } of the action
 ```
 
-If the action is small on screen, add `--crop 480x270` to zoom the pictures in on the click; the
-numbers still cover the whole screen. Run it with no arguments for every option. It needs Node 22+ and an installed Chromium browser,
-nothing else. For Godot, Unity and others, read [references/engines.md](references/engines.md): the
-engine records numbered PNGs and `strip.mjs frames` does the rest.
+A hit and a kill are easiest to set up by placing an enemy next to the player and choosing its health.
+
+If the action is small on screen, add `--crop 480x270` to zoom the pictures in on it; the numbers
+still cover the whole screen. Run it with no arguments for every option. It needs Node 22+ and an
+installed Chromium browser, nothing else. For Godot, Unity and others, read
+[references/engines.md](references/engines.md): the engine records numbered PNGs and
+`strip.mjs frames` does the rest.
 
 Film all three outcomes and open each `strip.png`. The upper row is what the player sees, the lower
 row only what the input caused. If you can't film the game at all, say so and work from the code, but
@@ -67,7 +73,9 @@ Answer these from the picture, not from the code:
 - **What's left on frame 60?** If the screen is back to exactly where it was, the player left no mark.
 
 The percentages compare strips of the same game and camera. They are not a score to maximise: a
-full-screen flash gets 100% and is awful.
+full-screen flash gets 100% and is awful. Two things inflate them. When the camera shakes, every edge on
+screen counts as changed, so judge those frames by the picture. And "what follows reaches 19% on frame
+60" is a consequence, such as a shell landing, and not the answer to the input.
 
 Then go through [references/tells.md](references/tells.md), which lists the signs of an agent-built
 game by area, with where to find each in code. Note the ones that apply, with file and line.
@@ -104,7 +112,9 @@ sharpen it. If they asked you to go ahead without questions, pick and say what y
 3. **The world.** Replace bare primitives where the player looks most. Break repetition, add things
    with a purpose, give the background depth.
 4. **HUD.** Make it belong to the place, and drop what the player doesn't use mid-action.
-5. **Screens and words.** Title, pause and results, last.
+5. **Screens and words.** Title, pause and results, last. Then everything that pops up mid-game: level
+   up, quest complete, shop, warnings. Search the code for them and trigger each one, because you won't
+   meet them while filming the verb and they keep the old look.
 
 Re-film after the verb, before moving on. Most first attempts are too small to see or too loud to
 stand a hundred times over, and only the strip will tell you which. Start with the empty outcome: what

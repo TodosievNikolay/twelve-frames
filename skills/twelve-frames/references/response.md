@@ -64,6 +64,9 @@ value += velocity * dt;
 
 At low frame rates, step it in slices of at most 1/120 s or it will explode.
 
+Draw the first pose of an effect in the input handler itself. Tweens and particle emitters often show
+their first picture on the next update, so a swing that is only a tween appears on frame 2 or 3.
+
 ## Sound
 
 Every reaction needs one, starting on the same frame. Build it from three parts:
@@ -83,6 +86,8 @@ ambience for 100 ms under the biggest events. Keep warnings in a range nothing e
 - Don't use the threat colour in debris, or the next threat gets lost in it.
 - Throw debris across the view, not along it. In first person, "back towards the player" is straight
   into the camera: the sparks exist, move at 9 m/s and look like one dot. Fan them out sideways.
+- Keep contact effects out of the scene's darkness. Under a night overlay a white swing turns grey, so
+  draw it above.
 - Work out sizes in pixels at the usual distance. A 2 cm spark 11 m away is one pixel wide.
 
 ## Without changing the rules
