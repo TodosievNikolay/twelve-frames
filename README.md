@@ -2,10 +2,11 @@
 
 **Your agent can't feel your game. So show it the 12 frames after you click.**
 
-![A missed shot, before and after. Before: twelve frames in which nothing on screen changes. After: a tracer, concrete chips and a mark that stays on the wall.](assets/miss.png)
+![Animation of one missed shot, before and after, frame by frame. Before: 0% of the screen changes. After: a tracer, a muzzle flash and concrete chips, 1.9% of the screen.](assets/miss.gif)
 
-This is a missed shot in a real game that was written by an AI agent. The code ran, a sound played, and
-for the whole second after the click **0% of the screen changed**.
+On the left is a missed shot in a real game that was written by an AI agent. The code ran, a sound
+played, and for the whole second after the click **0% of the screen changed**. On the right is the same
+shot after the skill.
 
 Twelve Frames is an agent skill that films what one input does to the screen, shows the agent exactly
 what it sees, and has it fix what makes the game look and feel AI-generated: dead inputs, one particle
@@ -62,7 +63,10 @@ Or say it your own way: "my game feels lifeless", "this looks vibe-coded", "add 
 2. **Film it.** `strip.mjs` plays the game twice from the same seed on a clock it controls, once with the
    input and once without. What differs was caused by the input. Drifting clouds don't count.
 3. **Read the strip.** Is there an answer on frame 1? Can you tell a hit from a miss? Did the world react,
-   or only the score?
+   or only the score? A strip looks like this:
+
+   ![A strip of a missed shot: eight frames before and eight after, with only what the click caused underneath, and a chart of how much changed.](assets/miss.png)
+
 4. **Choose a direction** that wouldn't fit ten other games.
 5. **Fix** the verb, then light, world, HUD and menus. Rules, hitboxes and timings stay as they are.
 6. **Prove it** with a before/after strip, and throw out whatever can't be found in it.
